@@ -4724,7 +4724,5 @@
   "Dismiss": "關閉",
   "Keep": "保留",
   "Keep this outline on the board (K)": "保留此輪廓在畫板上 (K)",
-  "Search outline": "搜索輪廓",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "飛行模式：WASD 移動，Q/E 轉向，R/F 升降，Shift 加速。按 G 或 Esc 退出",
-  "Fly mode off": "飛行模式已關閉"
+  "Search outline": "搜索輪廓"
 }

@@ -120,14 +120,6 @@ test('browser and system chords on a shortcut key run no shortcut', () => {
   assert.deepEqual(f.calls, [['toggleCctv']]);
 });
 
-test('a key another handler claimed is skipped', () => {
-  const f = shortcuts();
-  f.press('d', new Element(), { defaultPrevented: true });
-  assert.deepEqual(f.calls, []);
-  f.press('d');
-  assert.deepEqual(f.calls, [['cycleDetection']]);
-});
-
 test('destroy synchronously removes shortcuts and a replacement binds once', () => {
   const f = shortcuts();
   f.controller.destroy();

@@ -4833,7 +4833,5 @@
   "Dismiss": "Stäng",
   "Keep": "Behåll",
   "Keep this outline on the board (K)": "Behåll denna gräns på kartan (K)",
-  "Search outline": "Sökgräns",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "Flygläge: WASD förflyttar, Q/E svänger, R/F stiger och sjunker, Skift är snabbare. G eller Esc avslutar",
-  "Fly mode off": "Flygläge av"
+  "Search outline": "Sökgräns"
 }

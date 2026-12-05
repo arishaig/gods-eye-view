@@ -5051,7 +5051,5 @@
   "Dismiss": "Скрыть",
   "Keep": "Оставить",
   "Keep this outline on the board (K)": "Сохранить этот контур на доске (K)",
-  "Search outline": "Контур поиска",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "Режим полёта: WASD — движение, Q/E — поворот, R/F — подъём и спуск, Shift — быстрее. Выход: G или Esc",
-  "Fly mode off": "Режим полёта выключен"
+  "Search outline": "Контур поиска"
 }

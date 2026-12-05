@@ -4942,7 +4942,5 @@
   "Dismiss": "Dispensar",
   "Keep": "Manter",
   "Keep this outline on the board (K)": "Manter este contorno no mapa (K)",
-  "Search outline": "Contorno da busca",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "Modo de voo: WASD para mover, Q/E para girar, R/F para subir e descer, Shift para acelerar. G ou Esc para sair",
-  "Fly mode off": "Modo de voo desativado"
+  "Search outline": "Contorno da busca"
 }

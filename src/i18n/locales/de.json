@@ -4833,7 +4833,5 @@
   "Dismiss": "Verwerfen",
   "Keep": "Behalten",
   "Keep this outline on the board (K)": "Diesen Umriss behalten (K)",
-  "Search outline": "Suchumriss",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "Flugmodus: WASD bewegen, Q/E drehen, R/F steigen und sinken, Umschalt schneller. G oder Esc beendet",
-  "Fly mode off": "Flugmodus aus"
+  "Search outline": "Suchumriss"
 }

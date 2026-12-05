@@ -19,8 +19,6 @@ const STYLE_KEYS = Object.freeze({
  */
 export function bindApplicationShortcuts({ documentRef, actions }) {
   const onKeyDown = (event) => {
-    // A key another handler claimed (held-key flight, say) is left alone.
-    if (event.defaultPrevented && event.key !== 'Escape') return;
     if (event.target?.matches?.('select, input, textarea')) return;
     // Cmd+C, Ctrl+F, Cmd+1 and the like belong to the browser and the system.
     // Shift is not a chord here: Shift+C is still C.

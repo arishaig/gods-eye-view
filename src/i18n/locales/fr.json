@@ -4942,7 +4942,5 @@
   "Dismiss": "Fermer",
   "Keep": "Conserver",
   "Keep this outline on the board (K)": "Conserver ce contour sur la carte (K)",
-  "Search outline": "Contour de recherche",
-  "Fly mode: WASD move, Q/E turn, R/F climb, Shift faster. G or Esc exits": "Mode vol : WASD pour avancer, Q/E pour tourner, R/F pour monter et descendre, Maj pour accélérer. G ou Échap pour quitter",
-  "Fly mode off": "Mode vol désactivé"
+  "Search outline": "Contour de recherche"
 }

@@ -277,8 +277,6 @@ test('height queries go through the service', () => {
     'src/layers/alpr/overlay.js',
     'src/layers/streetLevel/cameraFraming.js',
     'src/layers/streetLevel/view.js',
-    // Fork: held-key flight reads the floor under the camera itself.
-    'src/ui/keyboardFlight.js',
   ]);
   const NAMES =
     'sampleHeight|sampleHeightNow|clampToSurface|clampToHeight|sampleHeightMostDetailed|clampToHeightMostDetailed|getHeight';
