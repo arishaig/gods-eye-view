@@ -1,43 +1,49 @@
 # syntax=docker/dockerfile:1
 #
-# Container image: the built app served by `vite preview`, which runs the same
-# provider routes as the dev server. Keys are not baked in: pass them as
-# environment variables at run time. See docs/SELF-HOSTING.md.
-#
-#   docker build -t gods-eye-view .
-#   docker run --rm -p 4173:4173 --env-file .env gods-eye-view
+# The dev server is the whole app: Vite serves the client AND runs the API
+# proxies (ADS-B, AIS, Overpass, OpenAI Realtime, ...) as middleware, so there
+# is nothing else to containerise. See compose.yaml for the usual entry point.
+# Same Node as CI (package.json engines, .github/workflows), pinned by digest.
+FROM node:24.22.2-slim@sha256:c86ecead9e55a5210ac1727de38a4ca840bf03dcaf34dc9749addbf383b1920c
 
-ARG NODE_VERSION=24
-
-# The built bundle is the same on every architecture, so build it once on the
-# build host instead of under emulation.
-FROM --platform=$BUILDPLATFORM node:${NODE_VERSION}-slim AS build
-WORKDIR /app
+# Puppeteer is only used by the QA scripts; skip its ~150MB Chromium download.
 ENV PUPPETEER_SKIP_DOWNLOAD=1
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund
-COPY . .
-# The panel build (dist/panel, for MCP clients that show apps) goes second:
-# `vite build` empties dist/ first.
-RUN npm run build && npm run build:panel
 
-# `vite preview` loads the Vite config and its provider plugins, which need
-# the full dependency tree (including native esbuild/rollup builds for this
-# architecture) and the source tree next to the bundle.
-FROM node:${NODE_VERSION}-slim
+# `npm test` builds fixtures with `git init`, so the image needs git.
+RUN apt-get update   && apt-get install -y --no-install-recommends git   && rm -rf /var/lib/apt/lists/*
+# The repo is bind-mounted, so inside the container it can show an owner other
+# than the user the container runs as - always, on Docker Desktop. git then
+# refuses it as "dubious ownership", which fails the tests that shell out to
+# git. It is the user's own checkout, so trust that one path.
+RUN git config --system --add safe.directory /app
+
+# Never run as root. The image's own user is `node` (1000); compose overrides
+# it with the host user so bind-mounted files stay yours.
 WORKDIR /app
-ENV PUPPETEER_SKIP_DOWNLOAD=1 \
-    HOST=0.0.0.0 \
-    PORT=4173
-COPY package.json package-lock.json ./
-RUN npm ci --no-audit --no-fund && npm cache clean --force
-COPY . .
-COPY --from=build /app/dist ./dist
-# Writable at run time: provider caches, the voice debug log, and Vite's
-# bundled copy of the config.
-RUN mkdir -p .gev-cache .gev-logs node_modules/.vite-temp \
-    && chown -R node:node .gev-cache .gev-logs node_modules/.vite-temp
+RUN chown node:node /app
 USER node
+
+COPY --chown=node:node package.json package-lock.json ./
+RUN npm ci
+# node_modules belongs to `node`, but compose may run as another UID. Vite only
+# needs to write its dep-optimizer cache, so open up those two directories
+# rather than chowning a few hundred MB to a UID we cannot know at build time.
+RUN mkdir -p node_modules/.vite && chmod 777 node_modules node_modules/.vite
+
+COPY --chown=node:node . .
+
+# Bind to all interfaces, otherwise the published port hits nothing. This does
+# not widen the Host allowlist: IP addresses and localhost are accepted, other
+# names only via GEV_ALLOWED_HOSTS (see build/allowedHosts.js).
+ENV HOST=0.0.0.0
+ENV PORT=4173
 EXPOSE 4173
-VOLUME ["/app/.gev-cache"]
-CMD ["sh", "-c", "exec node_modules/.bin/vite preview --host \"$HOST\" --port \"$PORT\" --strictPort"]
+# node:slim has no curl, so probe with Node's built-in fetch. 127.0.0.1 is
+# always on the Host allowlist, and the generous start period covers Vite's
+# first-run dependency optimisation.
+HEALTHCHECK --interval=30s --timeout=10s --start-period=30s --retries=3 \
+  CMD ["node", "-e", "fetch('http://127.0.0.1:'+(Number.parseInt(process.env.PORT,10)||4173)+'/').then((r)=>process.exit(r.ok?0:1),()=>process.exit(1))"]
+# The launcher is `npm run dev` plus one step: it trusts the container's
+# gateway address for Provider Settings, because that is where Docker delivers
+# the host's own browser from (never 127.0.0.1). See scripts/docker-start.mjs.
+CMD ["node", "scripts/docker-start.mjs"]

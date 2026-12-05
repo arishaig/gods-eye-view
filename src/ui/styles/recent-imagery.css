@@ -1,70 +1,8 @@
-/* Recent Imagery: a right-rail readout laid out by the rail like WEATHER; only
-   the body scrolls. Every block has a fixed height, so no click moves a
-   control. Card typography comes from the rail-card rules in weather.css. */
-.recent-imagery-panel-inner {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: 8px;
-  min-height: 0;
-  max-height: 100%;
-  box-sizing: border-box;
-  padding: 14px;
-  border: 1px solid var(--glass-border);
-  border-radius: var(--panel-radius);
-  background: var(--glass-bg);
-  backdrop-filter: blur(24px) saturate(1.4);
-  -webkit-backdrop-filter: blur(24px) saturate(1.4);
-  box-shadow:
-    0 8px 32px rgba(0, 0, 0, 0.5),
-    0 0 0 1px rgba(255, 255, 255, 0.03) inset,
-    0 1px 0 rgba(255, 255, 255, 0.06) inset;
-}
-#recent-imagery-panel .panel-glow {
-  position: absolute;
-  inset: -18px;
-  background: radial-gradient(
-    ellipse at center,
-    rgba(0, 212, 255, 0.16) 0%,
-    transparent 65%
-  );
-  filter: blur(16px);
-  opacity: 0.25;
-  pointer-events: none;
-}
-#recent-imagery-panel .panel-header {
-  flex: 0 0 auto;
-}
-#recent-imagery-panel-count {
-  color: var(--text-secondary);
-  font: 9px var(--font-mono);
-  letter-spacing: 1px;
-  white-space: nowrap;
-}
-#recent-imagery-panel-body {
-  min-height: 0;
-  max-height: calc(var(--right-stack-max-height, 50svh) - 64px);
-  overflow-y: auto;
-  overscroll-behavior: contain;
-  scrollbar-width: thin;
-  scrollbar-color: rgba(0, 212, 255, 0.46) transparent;
-}
-#recent-imagery-panel.collapsed #recent-imagery-panel-body,
-#recent-imagery-panel.collapsed #recent-imagery-panel-count,
-#recent-imagery-panel[hidden],
-#recent-imagery-panel [hidden],
+/* The Recent Imagery readout scrolls within its Context list. */
+#context-list-recent-imagery [hidden],
+.recent-imagery-readout [hidden],
 #recent-imagery-split-line[hidden] {
   display: none !important;
-}
-#recent-imagery-panel.collapsed .panel-title {
-  font-size: 8px;
-  letter-spacing: 1.8px;
-}
-#recent-imagery-panel.collapsed .panel-header {
-  margin-bottom: 2px;
-}
-#recent-imagery-panel.collapsed .recent-imagery-panel-inner {
-  padding-bottom: 10px;
 }
 
 /* ---- the fixed stack ---------------------------------------------------- */
@@ -163,50 +101,57 @@
   color: var(--text-secondary);
 }
 
-/* 3. The strip: fixed height, newest day first. */
+/* 3. The days: a Context list card (kit/ContextListCard.vue), newest first.
+   Its empty state holds the draw action. */
 .recent-imagery-readout .ri-strip {
-  display: flex;
-  gap: 6px;
-  height: 120px;
-  padding: 2px 2px 6px;
-  overflow-x: auto;
-  overflow-y: hidden;
-  scroll-snap-type: x proximity;
-  scrollbar-width: thin;
-  outline: none;
-  border-radius: 6px;
+  margin-top: 0;
 }
-.recent-imagery-readout .ri-strip:focus-visible {
-  box-shadow: 0 0 0 1px var(--accent);
+.recent-imagery-readout .ri-draw-area {
+  max-width: 100%;
+  height: auto;
+  min-height: 22px;
+  padding: 4px 8px;
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
-.recent-imagery-readout .ri-strip.searching {
-  opacity: 0.7;
-}
-.recent-imagery-readout .ri-strip-empty {
-  flex: 1 0 100%;
-  align-self: center;
-  text-align: center;
-  letter-spacing: 1px;
-  text-transform: uppercase;
-}
+/* A row: the day (thumbnail, date, sensor, cloud) as one button, then its
+   chips. */
 .recent-imagery-readout .ri-card {
-  position: relative;
-  flex: 0 0 94px;
-  height: 112px;
-  box-sizing: border-box;
   display: grid;
-  grid-template-rows: 42px 13px 11px 11px 18px;
-  row-gap: 2px;
-  padding: 3px 2px;
+  grid-template-columns: minmax(0, 1fr) 76px;
+  align-items: center;
+  gap: 6px;
+  margin-block: 2px;
+  padding: 2px;
   border: 1px solid rgba(255, 255, 255, 0.1);
   border-radius: 6px;
   background: rgba(255, 255, 255, 0.03);
   color: var(--text-secondary);
-  cursor: pointer;
-  scroll-snap-align: start;
   transition:
     border-color var(--transition-fast),
     background-color var(--transition-fast);
+}
+.recent-imagery-readout .ri-card-open {
+  /* Its own surface, wherever the readout shows (its list or Inspect). */
+  background: none;
+  border: 0;
+  display: grid;
+  grid-template-columns: 56px minmax(0, 1fr);
+  grid-template-rows: 13px 11px 11px;
+  column-gap: 6px;
+  row-gap: 1px;
+  align-items: center;
+  min-width: 0;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: none;
+  color: inherit;
+  text-align: start;
+}
+.recent-imagery-readout .ri-card-open .ri-thumb {
+  grid-row: 1 / -1;
+  height: 37px;
 }
 .recent-imagery-readout .ri-card:hover {
   border-color: var(--glass-border-hover);
@@ -290,14 +235,29 @@
   gap: 4px;
 }
 .recent-imagery-readout .ri-card-chips .data-toggle-chip {
-  height: 18px;
+  height: 20px;
   font-weight: 700;
 }
+/* Outside A / B there is one chip (SHOW): in a translation it takes the
+   whole row, so a long label is not cut to a stub. English keeps the
+   reserved B half. */
+html:not([lang='en'])
+  .recent-imagery-readout:not([data-mode='ab'])
+  .ri-card-chips
+  .ri-chip[data-slot='a'] {
+  grid-column: 1 / -1;
+}
+html:not([lang='en'])
+  .recent-imagery-readout:not([data-mode='ab'])
+  .ri-card-chips
+  .ri-chip[data-slot='b'] {
+  display: none;
+}
 
-/* 4. The selection bar: mode, then two rows that are always there. */
+/* 4. The selection bar: 24px mode buttons plus borders, then two stable rows. */
 .recent-imagery-readout .ri-selection {
   display: grid;
-  grid-template-rows: 20px 20px 20px;
+  grid-template-rows: 26px 20px 20px;
   row-gap: 4px;
   padding: 5px;
   border: 1px solid var(--weather-card-border);
@@ -306,7 +266,6 @@
 .recent-imagery-readout .ri-mode {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 4px;
 }
 .recent-imagery-readout .ri-selection .data-toggle-chip {
   height: 20px;
@@ -347,6 +306,28 @@
   color: var(--text-secondary);
   font-style: italic;
 }
+/* The slot rows share the bar's columns (subgrid), so the tag column fits
+   the longest tag and both rows align; a long slot line (date · source ·
+   resolution · state) takes a second line instead of losing the state. */
+html:not([lang='en']) .recent-imagery-readout .ri-selection {
+  grid-template-columns: minmax(44px, max-content) minmax(0, 1fr) 22px;
+  column-gap: 6px;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-mode {
+  grid-column: 1 / -1;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-slot {
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  height: auto;
+  min-height: 20px;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-slot-tag {
+  padding: 0 3px;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-slot-value {
+  white-space: normal;
+}
 .recent-imagery-readout .ri-unpin {
   width: 22px;
   padding: 0;
@@ -371,22 +352,29 @@
   letter-spacing: 1px;
   white-space: nowrap;
 }
+/* In a translation a label longer than its 76px column widens it to the
+   label's longest word, and the value wraps under the label. */
+html:not([lang='en']) .recent-imagery-readout .ri-controls {
+  grid-template-columns:
+    minmax(76px, min-content) minmax(0, 1fr) minmax(40px, max-content)
+    128px;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-opacity-label {
+  flex-wrap: wrap;
+  align-content: center;
+  row-gap: 0;
+  line-height: 10px;
+}
 .recent-imagery-readout .ri-opacity-value {
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary);
-}
-.recent-imagery-readout .ri-opacity {
-  width: 100%;
-  min-width: 0;
-  margin: 0;
-  accent-color: var(--accent);
-}
-.recent-imagery-readout .ri-opacity:disabled {
-  opacity: 0.35;
 }
 .recent-imagery-readout .ri-swap {
   width: 40px;
   padding: 0 2px;
+}
+html:not([lang='en']) .recent-imagery-readout .ri-swap {
+  width: auto;
+  min-width: 40px;
 }
 .recent-imagery-readout .ri-exports .rail-card-actions {
   display: grid;
@@ -414,7 +402,6 @@
 }
 
 /* ---- box tool cursor ---------------------------------------------------- */
-body.gev-imagery-box #cesium-container canvas,
 body.gev-imagery-box .cesium-widget canvas {
   cursor: crosshair;
 }
@@ -477,7 +464,7 @@ body.gev-imagery-box .cesium-widget canvas {
 }
 
 @media (max-width: 720px) {
-  #recent-imagery-panel-body {
+  #context-lists #recent-imagery-panel-body {
     max-height: 48vh;
   }
 }

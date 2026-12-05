@@ -18,6 +18,7 @@ import {
   parseStoredLayerState,
   serializeStoredLayerState,
 } from './layerState.js';
+import { browserStorage } from '../browserStorage.js';
 
 /** Re-check cadence while a shared subject waits for its feed row to arrive. */
 const PENDING_TRACKING_POLL_MS = 1_000;
@@ -27,14 +28,6 @@ const TRACKING_OPTION_KEY_BY_LAYER = Object.freeze({
   military: 'selectedMilitaryTrackingId',
   satellites: 'selectedSatTrackingId',
 });
-
-function safeStorage() {
-  try {
-    return globalThis.localStorage || null;
-  } catch {
-    return null;
-  }
-}
 
 function currentLayerOutcome(dataManager, layerId) {
   const state = dataManager.getLayerLifecycleState?.(layerId);
@@ -54,7 +47,7 @@ export class LayerStateCoordinator {
     dataManager,
     shareLinkManager,
     {
-      storage = safeStorage(),
+      storage = browserStorage(),
       restoreGate = null,
       onDurableStateChange = null,
       onTrackingRestoreStatus = null,
@@ -103,12 +96,12 @@ export class LayerStateCoordinator {
     shareLayerState = null,
     allowLocalState = true,
     shareCreatedAtMs = null,
+    startLayerIds = [],
+    origin = null,
   } = {}) {
     if (this._destroyed)
       throw new Error('Layer-state coordinator is destroyed');
-    let selected = shareLayerState
-      ? normalizeLayerState(shareLayerState)
-      : null;
+    let selected = shareLayerState ? this._normalize(shareLayerState) : null;
     if (selected) {
       this._source = 'share';
       this._shareCreatedAtMs = Number.isFinite(shareCreatedAtMs)
@@ -124,10 +117,16 @@ export class LayerStateCoordinator {
         /* best effort */
       }
       if (stored) {
-        selected = stored;
+        selected = this._normalize(stored);
         this._source = 'local';
       }
-    } else {
+    }
+    if (!selected && startLayerIds.length) {
+      // The layers the application starts with when nothing names any:
+      // restored passively, so they are never written as the user's choice.
+      selected = this._normalize({ enabledLayerIds: startLayerIds });
+      this._source = 'start';
+    } else if (!selected && !allowLocalState) {
       // A valid historical camera/style share with no v2 layer payload keeps
       // the exact legacy default-layer behavior. It must not inherit an
       // unrelated recipient's saved local layer preferences.
@@ -141,15 +140,62 @@ export class LayerStateCoordinator {
     this._notifyDurableState();
     if (!selected) return this.restorePromise;
     this.restorePromise = this._restoreSelectedState(
-      this._source === 'share'
-        ? LAYER_RESTORE_ORIGINS.share
-        : LAYER_RESTORE_ORIGINS.local,
+      origin ||
+        (this._source === 'share'
+          ? LAYER_RESTORE_ORIGINS.share
+          : LAYER_RESTORE_ORIGINS.local),
     );
+    return this.restorePromise;
+  }
+
+  /**
+   * Replace the running layer state with a share opened later in this tab
+   * (hash navigation). Every in-flight restore and pending shared Follow is
+   * superseded; the new state restores through the same passive share origin
+   * as start-up, so recipient-local preferences are never written. A share
+   * without a layer payload restores the defaults, as a reload of it would.
+   */
+  applyShareLayerState({
+    shareLayerState = null,
+    shareCreatedAtMs = null,
+    origin = LAYER_RESTORE_ORIGINS.share,
+  } = {}) {
+    if (this._destroyed) return Promise.resolve([]);
+    for (const controller of this._restoreControllers.values())
+      controller.abort('superseded-by-share-navigation');
+    this._revokePendingTrackingWatch('superseded-by-share-navigation');
+    const selected = shareLayerState ? this._normalize(shareLayerState) : null;
+    this._source = selected ? 'share' : 'legacy-share';
+    this._shareCreatedAtMs =
+      selected && Number.isFinite(shareCreatedAtMs) ? shareCreatedAtMs : null;
+    this._durableState = selected || createDefaultLayerState();
+    this.shareLinkManager?.onLayerStateChange?.();
+    this._notifyDurableState();
+    this.restorePromise = this._restoreSelectedState(origin);
     return this.restorePromise;
   }
 
   get source() {
     return this._source;
+  }
+
+  /**
+   * Canonical layer state holding only the layers this application
+   * registered. An application built without a layer never restores, stores
+   * or shares it, even when a link or saved state from a build that has it
+   * names it. Filtering before normalizing lets normalization drop options
+   * that depend on a layer that is not here (a tracked selection).
+   */
+  _normalize(candidate) {
+    const input = candidate && typeof candidate === 'object' ? candidate : {};
+    return normalizeLayerState({
+      ...input,
+      enabledLayerIds: Array.isArray(input.enabledLayerIds)
+        ? input.enabledLayerIds.filter((id) =>
+            this.dataManager.layers.has(String(id)),
+          )
+        : [],
+    });
   }
 
   getDurableState() {
@@ -220,6 +266,30 @@ export class LayerStateCoordinator {
       this._revokePendingTrackingWatch('owner-layer-disabled');
     }
     if (!isExplicitLayerStateOrigin(change.origin)) return;
+    if (change.type === 'selection-cleared') {
+      // Only layers a newer request turned back on survive Clear All. Any
+      // other saved layer would reappear from the share link or a reload.
+      const stillEnabled = new Set(change.enabledLayerIds || []);
+      const dropped = this._durableState.enabledLayerIds.filter(
+        (id) => !stillEnabled.has(id),
+      );
+      if (dropped.length === 0) return;
+      for (const layerId of dropped) {
+        this._restoreControllers
+          .get(layerId)
+          ?.abort('superseded-by-explicit-visibility');
+      }
+      if (dropped.some((id) => SHARE_TRACKING_RESTORE_POLICIES[id])) {
+        this._revokePendingTrackingWatch('superseded-by-explicit-visibility');
+      }
+      this._commitExplicit({
+        ...this._durableState,
+        enabledLayerIds: this._durableState.enabledLayerIds.filter((id) =>
+          stillEnabled.has(id),
+        ),
+      });
+      return;
+    }
     if (change.type === 'visibility') {
       this._restoreControllers
         .get(change.layerId)
@@ -291,7 +361,7 @@ export class LayerStateCoordinator {
   }
 
   _commitExplicit(candidate) {
-    this._durableState = normalizeLayerState(candidate);
+    this._durableState = this._normalize(candidate);
     const serialized = serializeStoredLayerState(this._durableState);
     try {
       if (this.storage?.getItem?.(LAYER_STATE_STORAGE_KEY) !== serialized) {
@@ -312,25 +382,33 @@ export class LayerStateCoordinator {
   }
 
   async _restoreSelectedState(origin) {
+    // One controller set per run: a superseded run must not clear the newer
+    // run's controllers when it settles.
+    const controllers = new Map();
     for (const entry of LAYER_STATE_REGISTRY) {
-      this._restoreControllers.set(entry.id, new AbortController());
+      controllers.set(entry.id, new AbortController());
     }
+    this._restoreControllers = controllers;
     try {
       await this._waitForRestoreGate();
       const enabled = new Set(this._durableState.enabledLayerIds);
+      // Enabled Space Missions acquires Satellites, for its orbit data, after
+      // Satellites' saved options apply.
+      const missionsHoldSatellites = enabled.has('rocket-launches');
+      const missions = this.dataManager.layers.get('rocket-launches')?.module;
       const settled = await Promise.allSettled(
         LAYER_STATE_REGISTRY.map(async (entry) => {
-          const controller = this._restoreControllers.get(entry.id);
+          const controller = controllers.get(entry.id);
           const targetEnabled = enabled.has(entry.id);
           const options = layerOptionsForRestore(this._durableState, entry.id);
-          if (origin === LAYER_RESTORE_ORIGINS.share && options) {
+          if (this._source === 'share' && options) {
             for (const trackingKey of Object.values(
               TRACKING_OPTION_KEY_BY_LAYER,
             )) {
               delete options[trackingKey];
             }
           }
-          if (this._destroyed || controller?.signal.aborted) {
+          if (this._destroyed || controller.signal.aborted)
             return {
               layerId: entry.id,
               targetEnabled,
@@ -343,7 +421,6 @@ export class LayerStateCoordinator {
               persistenceWrite: false,
               succeeded: false,
             };
-          }
           // Reserve passive option state before any asynchronous lifecycle work.
           // A later explicit params intent then wins on its own lane without
           // cancelling or being overwritten by the visibility restore.
@@ -351,6 +428,41 @@ export class LayerStateCoordinator {
             !options ||
             Object.keys(options).length === 0 ||
             this.dataManager.setLayerParams(entry.id, options, { origin });
+          const appliedOptions = paramsSucceeded && options ? options : {};
+          const sharedSatellites =
+            entry.id === 'satellites' &&
+            (this._source === 'share' || this._source === 'legacy-share');
+          if (
+            !targetEnabled &&
+            entry.id === 'satellites' &&
+            missionsHoldSatellites
+          ) {
+            const missionsOn = this.dataManager.isEnabled('rocket-launches');
+            if (sharedSatellites && missionsOn)
+              missions?.borrowRestoredSatellites?.();
+            // Release a previous independent enable before Missions borrows it.
+            // Mission entry already waits for Satellites to settle, so both
+            // visibility intents can be reserved before a later user action.
+            if (
+              !sharedSatellites ||
+              missionsOn ||
+              !this.dataManager.isEffectivelyEnabled('satellites')
+            )
+              return {
+                layerId: entry.id,
+                targetEnabled,
+                origin,
+                phase: 'settled',
+                ...currentLayerOutcome(this.dataManager, entry.id),
+                appliedOptions,
+                errorClass: paramsSucceeded ? null : 'ParamsRejected',
+                persistenceWrite: false,
+                succeeded: paramsSucceeded,
+              };
+          } else if (sharedSatellites) {
+            // The share now owns Satellites, whether it turns them on or off.
+            missions?.keepRestoredSatellites?.();
+          }
           return this.dataManager
             .restoreLayerState(
               entry.id,
@@ -362,7 +474,7 @@ export class LayerStateCoordinator {
             )
             .then((result) => ({
               ...result,
-              appliedOptions: paramsSucceeded && options ? options : {},
+              appliedOptions,
               errorClass: paramsSucceeded
                 ? result.errorClass
                 : 'ParamsRejected',
@@ -370,7 +482,7 @@ export class LayerStateCoordinator {
             }));
         }),
       );
-      this.lastRestoreResults = settled.map((result, index) => {
+      const results = settled.map((result, index) => {
         if (result.status === 'fulfilled') return result.value;
         const entry = LAYER_STATE_REGISTRY[index];
         return {
@@ -387,9 +499,13 @@ export class LayerStateCoordinator {
           succeeded: false,
         };
       });
-      return this.lastRestoreResults.map((result) => ({ ...result }));
+      // A run superseded by a newer share keeps the newer run's results.
+      if (this._restoreControllers === controllers)
+        this.lastRestoreResults = results;
+      return results.map((result) => ({ ...result }));
     } finally {
-      this._restoreControllers.clear();
+      if (this._restoreControllers === controllers)
+        this._restoreControllers.clear();
       this._notifyDurableState();
     }
   }
@@ -416,7 +532,7 @@ export class LayerStateCoordinator {
       ...this._durableState.options[selected.optionOwner],
       [selected.optionKey]: null,
     };
-    this._durableState = normalizeLayerState({
+    this._durableState = this._normalize({
       ...this._durableState,
       options: {
         ...this._durableState.options,

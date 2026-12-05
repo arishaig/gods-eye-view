@@ -1,3 +1,5 @@
+import { msg } from '../i18n/marker.js';
+
 /**
  * FLIR — Forward Looking Infrared
  * Military-grade thermal imaging with White-Hot/Black-Hot modes,
@@ -14,11 +16,11 @@
 export const thermalShader = {
   name: 'thermal',
   uniforms: {
-    sensitivity: { default: 0.75, min: 0, max: 1, label: 'Sensitivity' },
-    bloom: { default: 0.65, min: 0, max: 1, label: 'Bloom' },
-    mode: { default: 0.0, min: 0, max: 1, label: 'WHOT/BHOT' },
-    pixelation: { default: 1.5, min: 1, max: 6, label: 'Pixelation' },
-    palette: { default: 0.0, min: 0, max: 1, label: 'Ironbow' },
+    sensitivity: { default: 0.75, min: 0, max: 1, label: msg('Sensitivity') },
+    bloom: { default: 0.65, min: 0, max: 1, label: msg('Bloom') },
+    mode: { default: 0.0, min: 0, max: 1, label: msg('WHOT/BHOT') },
+    pixelation: { default: 1.5, min: 1, max: 6, label: msg('Pixelation') },
+    palette: { default: 0.0, min: 0, max: 1, label: msg('Ironbow') },
   },
   fragmentShader: /* glsl */ `
     uniform sampler2D colorTexture;
@@ -178,8 +180,8 @@ export const thermalShader = {
       blurred /= totalWeight;
       vec4 original = texture(colorTexture, uv);
 
-      // Mix between sharp and blurred based on intensity
-      vec3 src = mix(original.rgb, blurred, 0.6 * intensity);
+      // Mix between sharp and blurred based on intensity (kept crisp enough for street structure)
+      vec3 src = mix(original.rgb, blurred, 0.32 * intensity);
 
       // ── Luminance → temperature mapping ─────────────────
       float luma = dot(src, vec3(0.299, 0.587, 0.114));
@@ -224,7 +226,7 @@ export const thermalShader = {
         }
       }
       bloomSample /= bloomWeight;
-      thermalColor += bloomSample * bloom * 0.8;
+      thermalColor += bloomSample * bloom * 0.48;
 
       // ── Coherent temporal noise (slowly drifting, cloud-like) ──
       vec2 noiseCoord = uv * 80.0 + vec2(time * 0.3, time * 0.2);

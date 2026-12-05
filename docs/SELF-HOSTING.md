@@ -23,7 +23,7 @@ can spend your provider quotas.**
 ## Container image
 
 ```bash
-docker build -t gods-eye-view .
+docker build -f Dockerfile.selfhost -t gods-eye-view .
 docker run --rm -p 4173:4173 \
   -e GEV_ALLOWED_HOSTS=globe.example.com \
   -e GEV_TRUSTED_PROXIES=172.18.0.0/16 \
@@ -47,7 +47,7 @@ at build time still works as a fallback.
 shared view, as `lat,lon[,height_m]` (e.g. `51.5072,-0.1276,1500`; the height
 defaults to 600 m). It travels through `/gev-runtime-config.js` too, so anyone
 who can load the page can read it; keep it coarse if it is near home. Unset or
-malformed, the app flies to Austin, TX as before.
+malformed, the app starts over the whole planet, as it does without it.
 
 The Provider Settings panel is development-only, so it is not available in the
 image; set keys through the environment. ChatGPT OAuth voice needs a loopback

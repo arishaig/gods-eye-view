@@ -11,11 +11,7 @@ import {
   RUNTIME_CONFIG_KEYS,
   runtimeConfigScript,
 } from '../server/standalone/runtime-config.js';
-import {
-  DEFAULT_HOME_VIEW,
-  runtimeHomeView,
-  runtimeKey,
-} from './runtimeConfig.js';
+import { runtimeHomeView, runtimeKey } from './runtimeConfig.js';
 
 const proxies = parseTrustedProxies('10.244.0.0/16, 192.168.1.5');
 
@@ -123,7 +119,10 @@ test('the rate-limit key is the rightmost hop a trusted proxy did not write', ()
 });
 
 test('a trusted proxy with no usable X-Forwarded-For keys on the proxy itself', () => {
-  assert.equal(clientAddress(req({ peer: '10.244.0.12' }), proxies), '10.244.0.12');
+  assert.equal(
+    clientAddress(req({ peer: '10.244.0.12' }), proxies),
+    '10.244.0.12',
+  );
   assert.equal(
     clientAddress(
       req({ peer: '10.244.0.12', headers: { 'x-forwarded-for': 'garbage' } }),
@@ -138,7 +137,10 @@ const proxiedSameOrigin = {
   protocol: 'https:',
   origin: 'https://globe.example',
   secFetchSite: 'same-origin',
-  proxyHeaders: { 'x-forwarded-for': '198.51.100.7', 'x-forwarded-proto': 'https' },
+  proxyHeaders: {
+    'x-forwarded-for': '198.51.100.7',
+    'x-forwarded-proto': 'https',
+  },
 };
 
 test('the gate still refuses proxied requests by default', () => {
@@ -189,11 +191,14 @@ test('the runtime config script carries only the public browser keys', () => {
   assert.doesNotMatch(script, /sk-secret|server-secret|<\/script>/);
   const sandbox = {};
   new Function('window', script)(sandbox);
-  assert.deepEqual({ ...sandbox.__GEV_RUNTIME_CONFIG__ }, {
-    googleApiKey: 'g-key',
-    mapillaryToken: 'MLY|x</script>',
-    homeView: '1.5,2.5,300',
-  });
+  assert.deepEqual(
+    { ...sandbox.__GEV_RUNTIME_CONFIG__ },
+    {
+      googleApiKey: 'g-key',
+      mapillaryToken: 'MLY|x</script>',
+      homeView: '1.5,2.5,300',
+    },
+  );
   assert.deepEqual(Object.values(RUNTIME_CONFIG_KEYS).sort(), [
     'CESIUM_ION_TOKEN',
     'GEV_HOME_VIEW',
@@ -207,7 +212,10 @@ test('runtime keys win over build-time keys, and blanks fall back', () => {
   try {
     delete globalThis.__GEV_RUNTIME_CONFIG__;
     assert.equal(runtimeKey('cesiumToken', 'built'), 'built');
-    globalThis.__GEV_RUNTIME_CONFIG__ = { cesiumToken: 'runtime', googleApiKey: ' ' };
+    globalThis.__GEV_RUNTIME_CONFIG__ = {
+      cesiumToken: 'runtime',
+      googleApiKey: ' ',
+    };
     assert.equal(runtimeKey('cesiumToken', 'built'), 'runtime');
     assert.equal(runtimeKey('googleApiKey', 'built'), 'built');
     assert.equal(runtimeKey('mapillaryToken', undefined), undefined);
@@ -217,16 +225,16 @@ test('runtime keys win over build-time keys, and blanks fall back', () => {
   }
 });
 
-test('GEV_HOME_VIEW sets the startup view; unusable values keep Austin', () => {
-  assert.equal(runtimeHomeView(undefined), DEFAULT_HOME_VIEW);
-  assert.equal(runtimeHomeView(' '), DEFAULT_HOME_VIEW);
+test('GEV_HOME_VIEW sets the startup view; unusable values keep the planet start', () => {
+  assert.equal(runtimeHomeView(undefined), null);
+  assert.equal(runtimeHomeView(' '), null);
   assert.deepEqual(
     { ...runtimeHomeView(' 10.25, -20.5 ') },
-    { lat: 10.25, lon: -20.5, height: DEFAULT_HOME_VIEW.height, label: null },
+    { lat: 10.25, lon: -20.5, height: 600, heading: 15, pitch: -30 },
   );
   assert.deepEqual(
     { ...runtimeHomeView('10,20,5000') },
-    { lat: 10, lon: 20, height: 5000, label: null },
+    { lat: 10, lon: 20, height: 5000, heading: 15, pitch: -30 },
   );
   for (const bad of [
     '10',
@@ -239,5 +247,5 @@ test('GEV_HOME_VIEW sets the startup view; unusable values keep Austin', () => {
     '1,2,3,4',
     '0,0,99999999',
   ])
-    assert.equal(runtimeHomeView(bad), DEFAULT_HOME_VIEW, bad);
+    assert.equal(runtimeHomeView(bad), null, bad);
 });

@@ -15,7 +15,7 @@ import {
 
 const CMR_ENDPOINT = 'https://cmr.earthdata.nasa.gov/search';
 const DAY_MS = 86_400_000;
-const CMR_PAGE_SIZE = 200;
+export const CMR_PAGE_SIZE = 200;
 /**
  * Most records read per collection. A 1,000 km box can touch hundreds of HLS
  * tiles a day; past this cap the newest days (the sort order) are kept and
@@ -27,7 +27,8 @@ const CMR_SEARCH_AFTER = 'CMR-Search-After';
 /**
  * Read one product's granules across CMR pages, sending back each response's
  * `CMR-Search-After` cursor until a short page, a missing cursor or the
- * record cap ends the walk. `truncated` is measured against CMR's `hits`.
+ * record cap ends the walk. `truncated` means CMR's `hits` exceed the rows
+ * read, or the cap dropped valid granules from the last page read.
  * @param {{ product: string, url: string, fetchImpl: typeof fetch, signal?: AbortSignal, maxRecords?: number }} request
  * @returns {Promise<{ granules: Array<object>, truncated: boolean }>}
  */
@@ -40,6 +41,8 @@ export async function fetchCmrPages({
 }) {
   const granules = [];
   let hits = 0;
+  let readCount = 0;
+  let capped = 0;
   let cursor = null;
   for (;;) {
     const init = { signal };
@@ -47,19 +50,27 @@ export async function fetchCmrPages({
     const response = await fetchImpl(url, init);
     if (!response?.ok)
       throw new Error(`HTTP ${response?.status ?? 'error'} from CMR`);
-    const page = parseCmrUmm(await response.json(), product);
-    granules.push(...page.granules);
+    const json = await response.json();
+    const rawCount = Array.isArray(json?.items) ? json.items.length : 0;
+    const page = parseCmrUmm(json, product);
+    readCount += rawCount;
+    const admitted = page.granules.slice(
+      0,
+      Math.max(0, maxRecords - granules.length),
+    );
+    granules.push(...admitted);
+    capped += page.granules.length - admitted.length;
     hits = Math.max(hits, page.hits);
     cursor = response.headers?.get?.(CMR_SEARCH_AFTER) ?? null;
     if (
       !cursor ||
-      page.granules.length < CMR_PAGE_SIZE ||
-      granules.length >= maxRecords ||
-      granules.length >= hits
+      rawCount < CMR_PAGE_SIZE ||
+      readCount >= maxRecords ||
+      readCount >= hits
     )
       break;
   }
-  return { granules, truncated: hits > granules.length };
+  return { granules, truncated: hits > readCount || capped > 0 };
 }
 
 function finiteOrNull(value) {
@@ -164,8 +175,10 @@ export function cmrSearchUrl({ product, box, startIso, endIso }) {
  * Search both HLS collections concurrently and fold the results with the
  * VIIRS overview days. One product failing still yields the other's days plus
  * an `errors` entry; an invalid box or clock throws a TypeError.
- * @param {{ box: object, days?: number, now?: Date, fetchImpl?: typeof fetch, signal?: AbortSignal }} request
- * @returns {Promise<{ candidates: Array<object>, truncated: boolean, errors: Array<{ product: string, message: string }> }>}
+ * @param {{ box: object, days?: number, now?: Date, fetchImpl?: typeof fetch, signal?: AbortSignal, maxRecords?: number }} request
+ *   maxRecords: most records per collection; default 2,000.
+ * @returns {Promise<{ candidates: Array<object>, truncated: boolean, truncatedProducts: Array<'S30'|'L30'>, errors: Array<{ product: string, message: string }> }>}
+ *   truncatedProducts names the collections whose read was capped.
  */
 export async function searchHls({
   box,
@@ -173,6 +186,7 @@ export async function searchHls({
   now = new Date(),
   fetchImpl = globalThis.fetch,
   signal,
+  maxRecords,
 } = {}) {
   const validated = validateBox(box);
   if (!validated.ok) throw new TypeError(validated.message);
@@ -190,16 +204,17 @@ export async function searchHls({
         url: cmrSearchUrl({ product, box: validated.box, startIso, endIso }),
         fetchImpl,
         signal,
+        maxRecords,
       }),
     ),
   );
   const granules = [];
   const errors = [];
-  let truncated = false;
+  const truncatedProducts = [];
   settled.forEach((result, index) => {
     if (result.status === 'fulfilled') {
       granules.push(...result.value.granules);
-      truncated ||= result.value.truncated;
+      if (result.value.truncated) truncatedProducts.push(products[index]);
     } else {
       errors.push({
         product: products[index],
@@ -213,7 +228,8 @@ export async function searchHls({
   }));
   return {
     candidates: mergeCandidates([hls, viirsCandidates(endIso, days)]),
-    truncated,
+    truncated: truncatedProducts.length > 0,
+    truncatedProducts,
     errors,
   };
 }

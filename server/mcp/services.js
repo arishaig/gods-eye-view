@@ -5,6 +5,8 @@
 
 import { readFile } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
+import { photonEndpointSetting } from '../../build/photonEndpoint.js';
+import { createPhotonGeocoder } from '../../src/keylessGeocoder.js';
 import { createToolServices } from '../../src/tools/services.js';
 
 // Bundled data some sources read by module-relative URL.
@@ -64,19 +66,28 @@ async function readBundled(url) {
 }
 
 /**
- * Construct every service Core's tools read, backed by the local server.
- * Links name `publicUrl` when given, while requests still go to `apiBase`.
+ * Construct every service Core's tools read, backed by the local server. With
+ * no geocoder there, place names go to Photon, as the search box's do:
+ * `photonUrl` is the operator's PHOTON_URL, and empty turns it off. Links name
+ * `publicUrl` when given, while requests still go to `apiBase`.
  */
-export function createLocalToolServices(options = {}) {
+export function createLocalToolServices({
+  photonUrl = process.env.PHOTON_URL,
+  ...options
+} = {}) {
+  const fetchImpl = createApiFetch(options);
+  const endpoint = photonEndpointSetting(photonUrl);
   const appUrl = options.apiBase ?? DEFAULT_API_BASE;
   if (options.publicUrl && !isHttpUrl(options.publicUrl))
     throw new TypeError(
       `publicUrl must be an http(s) URL: ${options.publicUrl}`,
     );
   return createToolServices({
-    fetchImpl: createApiFetch(options),
+    fetchImpl,
     appUrl,
     publicUrl: options.publicUrl || appUrl,
     panelKey: options.panelKey,
+    keylessGeocoder:
+      endpoint === null ? null : createPhotonGeocoder({ fetchImpl, endpoint }),
   });
 }

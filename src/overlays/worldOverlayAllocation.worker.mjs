@@ -1,3 +1,4 @@
+import { bindOverlayPorts } from '../testSupport/fakeOverlayPorts.mjs';
 import * as Cesium from 'cesium';
 import {
   AMBIENT_CARD_COLLISION_CAPACITY,
@@ -14,7 +15,7 @@ import {
   FIRMS_AMBIENT_COHORT_LIMIT,
   FIRMS_OVERLAY_SOURCE_ID,
 } from '../data/firmsLabels.js';
-import { applyFirmsOverlayPolicy } from '../data/firmsHeatmap.js';
+import { applyFirmsOverlayPolicy } from '../testSupport/firmsLayer.mjs';
 import {
   applyVesselOverlayPolicy,
   VESSEL_OVERLAY_SOURCE_ID,
@@ -27,6 +28,12 @@ import {
 } from '../data/trackedReadout.js';
 import { CCTV_AMBIENT_CARD_MAX } from '../data/cctvLod.js';
 import {
+  AIR_QUALITY_OVERLAY_COHORT_LIMIT,
+  AIR_QUALITY_OVERLAY_COLLISION_CAPACITY,
+  AIR_QUALITY_OVERLAY_SOURCE_ID,
+  createAirQualityOverlayEntry,
+} from '../layers/airQuality/model.js';
+import {
   CCTV_OVERLAY_SOURCE_ID,
   createCctvThumbnailOverlayEntry,
   createFrameSlot,
@@ -36,7 +43,7 @@ import {
   EARTHQUAKE_OVERLAY_COLLISION_CAPACITY,
   EARTHQUAKE_OVERLAY_SOURCE_ID,
   createEarthquakeOverlayEntry,
-} from '../data/earthquakes.js';
+} from '../layers/earthquakes/index.js';
 import {
   BIKESHARE_SELECTED_OVERLAY_SOURCE_ID,
   BIKESHARE_SELECTED_OVERLAY_SOURCE_OPTIONS,
@@ -70,7 +77,7 @@ import {
   CABLE_OVERLAY_SOURCE_ID,
   CABLE_REFERENCE_LABEL_WINNER_CAP,
   createCableOverlayEntry,
-} from '../data/telegeographySubmarineCables.js';
+} from '../layers/submarineCables/index.js';
 import {
   destroyDetection,
   getDetectionDiagnostics,
@@ -78,6 +85,7 @@ import {
   setDetectionTuning,
   setMode as setDetectionMode,
 } from '../data/detection.js';
+import { withEntityRecord } from '../data/entityRecords.js';
 
 /**
  * @module worldOverlayAllocation.worker
@@ -96,15 +104,14 @@ const PROFILE = process.env.GEV_ALLOC_PROFILE || 'generic';
 // Long enough for every frame-path function to reach the top optimizing tier
 // (V8 boxes intermediate doubles below TurboFan, which is not the steady state
 // a 60 fps browser session ever sits in).
-const WARMUP_FRAMES = Number(process.env.GEV_ALLOC_WARMUP) || 3000;
+const WARMUP_FRAMES = 3000;
 // Measured frames are split into GC-bracketed chunks. A chunk's heap delta is
 // (allocated - collected), so a chunk can only ever UNDER-report; the reported
 // median is immune to a single anomalous chunk, and the maximum is the
 // tightest sound estimate of the steady rate.
-const CHUNK_FRAMES = Number(process.env.GEV_ALLOC_CHUNK) || 48;
-const CHUNK_COUNT = Number(process.env.GEV_ALLOC_CHUNKS) || 10;
-const STABILIZATION_CHUNKS =
-  Number(process.env.GEV_ALLOC_STABILIZATION_CHUNKS) || 6;
+const CHUNK_FRAMES = 48;
+const CHUNK_COUNT = 10;
+const STABILIZATION_CHUNKS = 6;
 const FRAME_MS = 16;
 const VIEWPORT_WIDTH = 1600;
 const VIEWPORT_HEIGHT = 900;
@@ -313,6 +320,7 @@ function installMockEnvironment({ width, height, dpr }) {
     },
     scene: { postRender, requestRender() {} },
   };
+  bindOverlayPorts(viewer);
 
   return {
     viewer,
@@ -351,6 +359,7 @@ function buildWorkload(count) {
       id: `mover-${index}`,
       position: () => position,
       variant: 'label',
+      // i18n-ignore: benchmark fixture
       title: `TRK ${1000 + index}`,
       details: [`ALT ${10_000 + index * 25}`],
       priority: index % 7,
@@ -461,6 +470,7 @@ function buildPhase3FirmsWorkload(count) {
           position,
           gapPx: 10,
           accent: '224, 82, 82',
+          // i18n-ignore: benchmark fixture
           title: `▲ ${50 + fireIndex} MW`,
           details: ['high · 2h · N20'],
           selected: false,
@@ -551,6 +561,7 @@ function buildPhase3VesselsWorkload(count) {
           position,
           gapPx: 10,
           accent: '224, 82, 82',
+          // i18n-ignore: benchmark fixture
           title: `▲ ${50 + fireIndex} MW`,
           details: ['high · 2h · N20'],
           selected: false,
@@ -570,6 +581,7 @@ function buildPhase3VesselsWorkload(count) {
         position,
         gapPx: selected ? 12 : 10,
         accent: '57, 213, 255',
+        // i18n-ignore: benchmark fixture
         title: selected ? 'SELECTED VESSEL' : `VESSEL ${vesselIndex}`,
         details: selected
           ? ['CARGO · 14.5KT · 231°', 'MMSI 353136000 · POS: LIVE']
@@ -640,15 +652,19 @@ function buildPhase3TrackedWorkload(count) {
     ({ selected }) => selected,
   );
   const selected = vesselRegistration.entries.splice(selectedIndex, 1)[0];
-  const trackedEntity = {
-    gevTrackedId: 'flights:allocation-probe',
-    gevDisplayPosition: selected.position,
-    gevLabelModel: {
-      title: 'ALLOC01',
-      details: ['FL350 · 451 kts', 'TEST AIR · A320'],
-      accent: '#39d0ff',
+  const trackedEntity = withEntityRecord(
+    {},
+    {
+      trackedId: 'flights:allocation-probe',
+      displayPosition: selected.position,
+      labelModel: {
+        // i18n-ignore: benchmark fixture
+        title: 'ALLOC01',
+        details: ['FL350 · 451 kts', 'TEST AIR · A320'],
+        accent: '#39d0ff',
+      },
     },
-  };
+  );
   const tracked = createTrackedOverlayEntry(trackedEntity);
   tracked.horizonCull = false;
   vesselRegistration.options = {
@@ -694,6 +710,7 @@ function buildPhase4CctvWorkload(count) {
     const entry = createCctvThumbnailOverlayEntry({
       id: active ? 'cctv:active' : `cctv:${index}`,
       position,
+      // i18n-ignore: benchmark fixture
       title: active ? 'ACTIVE CAMERA' : `CAMERA ${index}`,
       frameSlot: slot,
       rank: index,
@@ -789,7 +806,7 @@ function buildPhase5BikeshareWorkload(count) {
     isInstalled: true,
     isRenting: true,
     isReturning: true,
-    point: { position },
+    position,
   });
   entry.horizonCull = false;
   workload.registrations.push({
@@ -859,19 +876,6 @@ function buildPhase5CctvProjectionWorkload(count) {
   return workload;
 }
 
-function buildPhase5CivilWorkload(count) {
-  const workload = buildPhase5CctvProjectionWorkload(count);
-  const registration = workload.registrations.find(
-    ({ sourceId }) => sourceId === TRACKED_OVERLAY_SOURCE_ID,
-  );
-  const entry = registration?.entries[0];
-  if (!entry)
-    throw new Error('phase5-civil requires the protected tracked entry');
-  entry.title = 'ALLOC01 · FL350 · 451 kts';
-  entry.details = ['TEST AIR · A320', 'AUS → LAX'];
-  return workload;
-}
-
 function buildPhase5MilitaryWorkload(count) {
   const workload = buildPhase5CctvProjectionWorkload(count);
   const registration = workload.registrations.find(
@@ -881,6 +885,7 @@ function buildPhase5MilitaryWorkload(count) {
   if (!entry)
     throw new Error('phase5-military requires the protected tracked entry');
   entry.id = 'military:allocation-probe';
+  // i18n-ignore: benchmark fixture
   entry.title = 'RCH451';
   entry.details = ['C17 · 05-8152', 'USAF · 28000 ft · 400 kt'];
   entry.accent = '#ffd166';
@@ -1067,6 +1072,7 @@ function appendSubmarineCableWorkload(workload, count) {
       id: `${kind}-reference-${index}-alloc`,
       kind,
       label:
+        // i18n-ignore: benchmark fixture
         kind === 'cable' ? `Cable System ${index}` : `Landing Point ${index}`,
       tip: position,
       distanceM: 200_000 + index * 40_000,
@@ -1099,6 +1105,69 @@ function buildSubmarineCablesWorkload(count) {
     { entries: [], positions: [], drifts: [], registrations: [] },
     count,
   );
+}
+
+/**
+ * The air-quality station cohort at full size.
+ *
+ * Measured standalone (the submarine-cable precedent) rather than stacked on
+ * the Phase-5 host: air-quality stations are sparse and, with the single
+ * currently-registered provider, continental — so the question a budget has to
+ * answer is what its own cohort costs, not what it adds to a worldwide worst
+ * case it never shares a viewport with. The entry shape is the same static
+ * `ambient-label` the earthquake layer publishes, so the per-candidate ceiling
+ * is the meaningful gate.
+ */
+function buildAirQualityWorkload(count) {
+  if (count !== AIR_QUALITY_OVERLAY_COHORT_LIMIT) {
+    throw new Error(
+      `air-quality requires ${AIR_QUALITY_OVERLAY_COHORT_LIMIT} entries`,
+    );
+  }
+  const workload = {
+    entries: [],
+    positions: [],
+    drifts: [],
+    registrations: [],
+  };
+  const columns = Math.max(1, Math.ceil(Math.sqrt((count * 16) / 9)));
+  const rows = Math.max(1, Math.ceil(count / columns));
+  const spanX = columns > 1 ? 1.68 / (columns - 1) : 0;
+  const spanY = rows > 1 ? 1.56 / (rows - 1) : 0;
+  const stations = [];
+  for (let index = 0; index < count; index++) {
+    const column = index % columns;
+    const row = Math.floor(index / columns);
+    const baseX = -0.84 + column * spanX;
+    const baseY = -0.78 + row * spanY;
+    const position = new Cesium.Cartesian3(baseX, baseY, 0);
+    workload.positions.push(position);
+    workload.drifts.push({
+      baseX,
+      baseY,
+      phase: index * 0.27,
+      rate: 0.32 + (index % 6) * 0.04,
+    });
+    const entry = createAirQualityOverlayEntry({
+      id: `air-${index}`,
+      position,
+      // i18n-ignore: benchmark fixture
+      title: `Station ${index} ${1 + (index % 10)}`,
+      accent: '#4cc9f0',
+      value: 1 + (index % 10),
+    });
+    entry.horizonCull = false;
+    stations.push(entry);
+  }
+  workload.registrations.push({
+    sourceId: AIR_QUALITY_OVERLAY_SOURCE_ID,
+    entries: stations,
+    options: {
+      cohortLimit: AIR_QUALITY_OVERLAY_COHORT_LIMIT,
+      collisionCapacity: AIR_QUALITY_OVERLAY_COLLISION_CAPACITY,
+    },
+  });
+  return workload;
 }
 
 function buildPhase6DetectionWorkload(count) {
@@ -1139,6 +1208,9 @@ function buildPhase6DetectionWorkload(count) {
           : `FL${String(180 + (index % 220)).padStart(3, '0')}`,
       type: ['AIR', 'SAT', 'SEA', 'VEH'][index % 4],
       tier: index % 17 === 0 ? 'military' : undefined,
+      // Vessels name their ambient card, so each callout asks the host for it.
+      cardSourceId: index % 4 === 2 ? 'ais-live-vessels' : undefined,
+      cardEntryId: index % 4 === 2 ? `vessel:${index}` : undefined,
     });
   }
   return {
@@ -1164,6 +1236,22 @@ function advanceWorkload(positions, drifts, frame) {
   }
 }
 
+/** The workload of each profile the allocation test runs; anything else is the generic one. */
+const WORKLOADS = {
+  'phase6-detection': buildPhase6DetectionWorkload,
+  'local-infrastructure': buildLocalInfrastructureWorkload,
+  'phase3-firms': buildPhase3FirmsWorkload,
+  'phase3-vessels': buildPhase3VesselsWorkload,
+  'phase3-tracked': buildPhase3TrackedWorkload,
+  'phase4-cctv': buildPhase4CctvWorkload,
+  'phase5-military': buildPhase5MilitaryWorkload,
+  'rocket-missions': buildRocketMissionAmbientWorkload,
+  'phase5-rockets': buildPhase5RocketMissionWorkload,
+  'all-live-radio': buildAllLiveRadioWorkload,
+  'air-quality': buildAirQualityWorkload,
+  'submarine-cables': buildSubmarineCablesWorkload,
+};
+
 function main() {
   if (typeof globalThis.gc !== 'function') {
     process.stdout.write(`${JSON.stringify({ ok: false, reason: 'no-gc' })}\n`);
@@ -1175,42 +1263,9 @@ function main() {
     dpr: 2,
   });
   initWorldOverlay(env.viewer);
-  const workload =
-    PROFILE === 'phase6-detection'
-      ? buildPhase6DetectionWorkload(ENTRY_COUNT)
-      : PROFILE === 'local-infrastructure'
-        ? buildLocalInfrastructureWorkload(ENTRY_COUNT)
-        : PROFILE === 'phase3-firms'
-          ? buildPhase3FirmsWorkload(ENTRY_COUNT)
-          : PROFILE === 'phase3-vessels'
-            ? buildPhase3VesselsWorkload(ENTRY_COUNT)
-            : PROFILE === 'phase3-tracked'
-              ? buildPhase3TrackedWorkload(ENTRY_COUNT)
-              : PROFILE === 'phase4-cctv'
-                ? buildPhase4CctvWorkload(ENTRY_COUNT)
-                : PROFILE === 'phase5-earthquakes'
-                  ? buildPhase5EarthquakesWorkload(ENTRY_COUNT)
-                  : PROFILE === 'phase5-bikeshare'
-                    ? buildPhase5BikeshareWorkload(ENTRY_COUNT)
-                    : PROFILE === 'phase5-satellites'
-                      ? buildPhase5SatellitesWorkload(ENTRY_COUNT)
-                      : PROFILE === 'phase5-cctv-projection'
-                        ? buildPhase5CctvProjectionWorkload(ENTRY_COUNT)
-                        : PROFILE === 'phase5-civil'
-                          ? buildPhase5CivilWorkload(ENTRY_COUNT)
-                          : PROFILE === 'phase5-military'
-                            ? buildPhase5MilitaryWorkload(ENTRY_COUNT)
-                            : PROFILE === 'rocket-missions'
-                              ? buildRocketMissionAmbientWorkload(ENTRY_COUNT)
-                              : PROFILE === 'phase5-rockets'
-                                ? buildPhase5RocketMissionWorkload(ENTRY_COUNT)
-                                : PROFILE === 'all-live-radio'
-                                  ? buildAllLiveRadioWorkload(ENTRY_COUNT)
-                                  : PROFILE === 'submarine-cables'
-                                    ? buildSubmarineCablesWorkload(ENTRY_COUNT)
-                                    : buildWorkload(ENTRY_COUNT);
+  const workload = (WORKLOADS[PROFILE] ?? buildWorkload)(ENTRY_COUNT);
   const { entries, positions, drifts } = workload;
-  const solveIntervalMs = Number(process.env.GEV_ALLOC_SOLVE_MS) || 125;
+  const solveIntervalMs = 125;
   const detectionActive = !!workload.detectionLayer;
   if (detectionActive) {
     // Spread polar ECEF x/y over the viewport while retaining a real WGS84

@@ -1,9 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import {
-  createTerrainHeights,
-  DEFAULT_MAX_CACHE_ENTRIES,
-} from './terrainHeights.js';
+import { createTerrainHeights } from './terrainHeights.js';
 
 /**
  * A terrain source that always resolves, so these tests exercise the cache and
@@ -25,10 +22,6 @@ function stubSource() {
 const lonAt = (i) => i / 1000;
 const heightAt = (lon) => 1000 + Math.round(lon * 1000);
 const pointAt = (i) => ({ lat: 0, lon: lonAt(i) });
-
-test('the default cache bound is exported so callers can reason about it', () => {
-  assert.equal(DEFAULT_MAX_CACHE_ENTRIES, 20_000);
-});
 
 test('the in-memory cache stops growing once it reaches its entry bound', async () => {
   const terrain = createTerrainHeights({
@@ -114,6 +107,47 @@ test('a batch larger than the cache bound still reports every point it resolved'
   assert.equal(warm.length, 4);
 });
 
+test('warm batch consumers retain their terrain cells ahead of unused cells', async () => {
+  let calls = 0;
+  const terrain = createTerrainHeights({
+    maxCacheEntries: 2,
+    source: {
+      async getHeights(points) {
+        calls++;
+        return points.map((p) => ({ ellipsoid: 100 + p.lon }));
+      },
+    },
+  });
+  const p = (lon) => ({ lat: 0, lon });
+  await terrain.resolveEllipsoidalGround([p(1)]);
+  await terrain.resolveEllipsoidalGround([p(2)]);
+  await terrain.resolveEllipsoidalGround([p(1)]);
+  assert.equal(calls, 2);
+  await terrain.resolveEllipsoidalGround([p(3)]);
+  assert.equal(terrain.cachedEllipsoidalGround(0, 1), 101);
+  assert.equal(terrain.cachedEllipsoidalGround(0, 2), null);
+  assert.equal(calls, 3);
+});
+
+test('a batch still reports its warm points after its own fetches evict them', async () => {
+  const terrain = createTerrainHeights({
+    source: stubSource(),
+    maxCacheEntries: 2,
+  });
+  await terrain.resolveEllipsoidalGround([pointAt(0)]);
+
+  const results = await terrain.resolveEllipsoidalGround([
+    pointAt(0),
+    pointAt(1),
+    pointAt(2),
+  ]);
+
+  results.forEach((result, i) => {
+    assert.equal(result.source, 'reearth', `point ${i} reported resolved`);
+    assert.equal(result.ellipsoid, heightAt(lonAt(i)));
+  });
+});
+
 test('an out-of-range cache bound falls back to the default instead of disabling the cache', async () => {
   for (const maxCacheEntries of [0, -1, Number.NaN, undefined]) {
     const terrain = createTerrainHeights({
@@ -127,4 +161,92 @@ test('an out-of-range cache bound falls back to the default instead of disabling
       `maxCacheEntries=${String(maxCacheEntries)} kept a working cache`,
     );
   }
+});
+
+test('a synchronous read finds exactly the entry its 5-decimal key names', async () => {
+  // Stored coordinates, and for each the reads that must and must not reach it.
+  // The expectation is the 5-decimal string key, with "-0.00000" read as "0.00000".
+  const stored = [
+    [0, 0.001],
+    [51.47, -0.454],
+    [-33.94611, 151.17722],
+    [0.00001, 0.00002],
+    [-0.00001, 0.00003],
+    [89.99999, 179.99999],
+    [-89.99999, -179.99999],
+    [12.345675, 98.765435],
+    [1e-7, 5],
+    [-1e-7, 6],
+    [7, -1e-7],
+    [200.5, 361.25],
+    [10, 500],
+    [10, 499.999999],
+  ];
+  const same = (text) => text.replaceAll('-0.00000', '0.00000');
+  const key = (lat, lon) => same(`${lat.toFixed(5)},${lon.toFixed(5)}`);
+  const heights = new Map(
+    stored.map(([lat, lon], i) => [key(lat, lon), 100 + i]),
+  );
+  const terrain = createTerrainHeights({
+    source: {
+      async getHeights(chunk) {
+        return chunk.map((item) => ({
+          ellipsoid: heights.get(same(item.key)),
+        }));
+      },
+    },
+  });
+  await terrain.resolveEllipsoidalGround(
+    stored.map(([lat, lon]) => ({ lat, lon })),
+  );
+
+  const probes = [];
+  const nudges = [
+    0, 1e-13, -1e-13, 1e-9, -1e-9, 4e-6, -4e-6, 4.9999e-6, 5e-6, -5e-6,
+    5.0001e-6, 1e-5, -1e-5,
+  ];
+  for (const [lat, lon] of stored)
+    for (const a of nudges)
+      for (const b of [0, 4e-6, -5e-6])
+        probes.push([lat + a, lon + b], [lat + b, lon + a]);
+  probes.push([0, 0], [-0, 0.001], [0, -0], [NaN, 1], [1, Infinity], [1e21, 2]);
+
+  let hits = 0;
+  for (const [lat, lon] of probes) {
+    const expected = heights.get(key(lat, lon)) ?? null;
+    assert.equal(
+      terrain.cachedEllipsoidalGround(lat, lon),
+      expected,
+      `plain read at ${lat}, ${lon}`,
+    );
+    assert.equal(
+      terrain.cachedRealEllipsoidalGround(lat, lon),
+      expected,
+      `real read at ${lat}, ${lon}`,
+    );
+    if (expected !== null) hits += 1;
+  }
+  assert.ok(
+    hits > 100 && hits < probes.length,
+    `${hits} of ${probes.length} reads hit`,
+  );
+});
+
+test('a synchronous read of an ordinary coordinate formats no numbers', async (t) => {
+  const terrain = createTerrainHeights({ source: stubSource() });
+  await terrain.resolveEllipsoidalGround([pointAt(1), pointAt(2)]);
+  const toFixed = t.mock.method(Number.prototype, 'toFixed');
+  assert.equal(
+    terrain.cachedRealEllipsoidalGround(0, lonAt(1)),
+    heightAt(lonAt(1)),
+  );
+  assert.equal(
+    terrain.cachedEllipsoidalGround(0, lonAt(2)),
+    heightAt(lonAt(2)),
+  );
+  // Misses are the common case: an aircraft over a cell nobody resolved.
+  for (let i = 10; i < 1010; i += 1)
+    assert.equal(terrain.cachedRealEllipsoidalGround(45.123, lonAt(i)), null);
+  toFixed.mock.restore();
+  assert.equal(toFixed.mock.callCount(), 0);
 });

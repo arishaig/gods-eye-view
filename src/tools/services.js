@@ -43,12 +43,19 @@ import {
   createRouteService,
 } from './places.js';
 
-/** Construct every service Core's tools read. */
+/**
+ * Construct every service Core's tools read. `keylessGeocoder` (e.g.
+ * `createPhotonGeocoder`) looks place names up when the app's own route says
+ * it has no geocoder; none, the default, sends them nowhere else. Links name
+ * `publicUrl`, which defaults to `appUrl`.
+ */
 export function createToolServices({
   fetchImpl,
   appUrl,
   publicUrl = appUrl,
   panelKey,
+  viewBounds,
+  keylessGeocoder = null,
 }) {
   if (typeof fetchImpl !== 'function')
     throw new TypeError('A fetch implementation is required');
@@ -93,7 +100,11 @@ export function createToolServices({
       fetchImpl,
       tileFetchImpl: fetchImpl,
     }),
-    places: createGeocodePlaceService({ fetchImpl }),
+    places: createGeocodePlaceService({
+      fetchImpl,
+      keylessGeocoder,
+      ...(typeof viewBounds === 'function' ? { bounds: viewBounds } : {}),
+    }),
   };
 }
 
