@@ -231,15 +231,59 @@ test('the loader reads the keyless catalog, dedupes and orders by downtown', asy
   }
 });
 
-test('the default query asks for SDOT-owned, in-service cameras in WGS84', () => {
+test('the default endpoint is the City Travelers feed, which the loader reads', async (t) => {
+  t.mock.method(console, 'log', () => {});
   const url = new URL(DEFAULT_SEATTLE_CCTV_URL);
-  assert.equal(url.hostname, 'services.arcgis.com');
-  assert.equal(
-    url.searchParams.get('where'),
-    "OWNERSHIP='SDOT' AND SERVSTAT='ACTV'",
+  assert.equal(url.hostname, 'web.seattle.gov');
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({
+      Features: [
+        {
+          PointCoordinate: [47.6101, -122.3375],
+          Cameras: [
+            {
+              Id: 'CMR-0270',
+              Description: '4th Ave & Pike St',
+              ImageUrl: 'Fourth_Pike_NS.jpg',
+              Type: 'sdot',
+            },
+            {
+              // A state highway camera inside city limits: left to WSDOT.
+              Id: '005vc16562',
+              Description: 'I-5 at NE 45th',
+              ImageUrl: '005vc16562.jpg',
+              Type: 'wsdot',
+            },
+            {
+              // A path, not a bare filename: refused.
+              Id: 'CMR-0999',
+              Description: 'Elsewhere',
+              ImageUrl: '../evil/x.jpg',
+              Type: 'sdot',
+            },
+          ],
+        },
+      ],
+    }),
   );
-  assert.equal(url.searchParams.get('outSR'), '4326');
-  assert.equal(url.searchParams.get('f'), 'geojson');
+  const cameras = await loadSeattleSourcesFromOpenData();
+  assert.deepEqual(
+    cameras.map((camera) => camera.id),
+    ['sdot-cmr-0270'],
+  );
+  assert.equal(cameras[0].url, `${SEATTLE_IMAGE_ORIGIN}Fourth_Pike_NS.jpg`);
+  assert.equal(cameras[0].lat, 47.6101);
+  assert.equal(cameras[0].lon, -122.3375);
+});
+
+test('a layer that demands a token loads nothing and says why', async (t) => {
+  const warnings = [];
+  t.mock.method(console, 'warn', (...args) => warnings.push(args.join(' ')));
+  t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ error: { code: 499, message: 'Token Required' } }),
+  );
+  assert.deepEqual(await loadSeattleSourcesFromOpenData(), []);
+  assert.ok(warnings.some((w) => /Token Required/.test(w)));
 });
 
 test('a truncated layer response is reported, not silently accepted', async (t) => {

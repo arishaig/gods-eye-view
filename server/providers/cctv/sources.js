@@ -4191,11 +4191,46 @@ export function seattleCameraToSource(feature) {
  *
  * @returns {Promise<Array<object>>} Normalized camera source objects.
  */
+/**
+ * Travelers map payload -> the feature shape `seattleCameraToSource` reads.
+ * The feed groups cameras by map point (`PointCoordinate` is [lat, lon]) and
+ * types each `sdot` or `wsdot`; only SDOT-owned rows are kept. A frame is a
+ * bare filename under the City's image path.
+ * @param {unknown} payload
+ * @returns {Array<object>}
+ */
+export function seattleTravelersFeatures(payload) {
+  const features = [];
+  for (const point of Array.isArray(payload?.Features)
+    ? payload.Features
+    : []) {
+    const [lat, lon] = Array.isArray(point?.PointCoordinate)
+      ? point.PointCoordinate
+      : [];
+    for (const row of Array.isArray(point?.Cameras) ? point.Cameras : []) {
+      if (String(row?.Type ?? '').toLowerCase() !== 'sdot') continue;
+      const file = String(row?.ImageUrl ?? '').trim();
+      if (!/^[A-Za-z0-9._-]+$/.test(file)) continue;
+      features.push({
+        properties: {
+          SERVSTAT: 'ACTV',
+          OWNERSHIP: 'SDOT',
+          UNITID: row.Id,
+          LOCATION: row.Description,
+          URL: `${SEATTLE_IMAGE_ORIGIN}${file}`,
+        },
+        geometry: { coordinates: [lon, lat] },
+      });
+    }
+  }
+  return features;
+}
+
 export async function loadSeattleSourcesFromOpenData() {
   try {
     const endpoint = process.env.CCTV_SEATTLE_URL || DEFAULT_SEATTLE_CCTV_URL;
     const resp = await fetch(endpoint, {
-      headers: { Accept: 'application/geo+json,application/json' },
+      headers: { Accept: 'application/json' },
       redirect: 'manual',
       signal: AbortSignal.timeout(CCTV_SOURCE_FETCH_TIMEOUT_MS),
     });
@@ -4234,7 +4269,19 @@ export async function loadSeattleSourcesFromOpenData() {
         '[CCTV] Seattle catalog was truncated by the layer record limit',
       );
     }
-    const features = Array.isArray(payload?.features) ? payload.features : [];
+    // An ArcGIS layer that wants a token answers 200 with an error body.
+    if (payload?.error) {
+      console.warn(
+        '[CCTV] Seattle catalog refused the request:',
+        payload.error.message || payload.error.code || 'error',
+      );
+      return [];
+    }
+    const features = Array.isArray(payload?.Features)
+      ? seattleTravelersFeatures(payload)
+      : Array.isArray(payload?.features)
+        ? payload.features
+        : [];
     const cameras = [];
     const seen = new Set();
     for (const feature of features) {

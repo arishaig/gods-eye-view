@@ -406,12 +406,14 @@ export const HK_ANCHORS = [
  * buffered without limit. */
 export const HK_MAX_CATALOG_BYTES = 4 * 1024 * 1024;
 
-/** City of Seattle (SDOT) traffic cameras: the City's keyless ArcGIS open-data
- * layer, one GeoJSON query for the whole city. The layer also lists the WSDOT
- * highway cameras inside city limits; the query keeps SDOT-owned, in-service
- * rows only, so this pack never duplicates a state highway pack. */
+/** City of Seattle (SDOT) traffic cameras: the JSON feed behind the City's own
+ * Travelers Information map (web.seattle.gov/Travelers), one request for the
+ * whole city. It lists the WSDOT highway cameras inside city limits too, each
+ * typed; this pack keeps the SDOT-typed rows only, so it never duplicates a
+ * state highway pack. (The City's ArcGIS open-data layer for the same cameras
+ * answered "Token Required" from 2026-12, which is why this feed is used.) */
 export const DEFAULT_SEATTLE_CCTV_URL =
-  "https://services.arcgis.com/ZOyb2t4B0UYuYNYH/arcgis/rest/services/Traffic_Cameras_CDL/FeatureServer/0/query?where=OWNERSHIP%3D'SDOT'%20AND%20SERVSTAT%3D'ACTV'&outFields=UNITID,LOCATION,URL,SERVSTAT,OWNERSHIP&outSR=4326&f=geojson";
+  'https://web.seattle.gov/Travelers/api/Map/Data?zoomId=13&type=2';
 /** The only origin Seattle camera frames may come from. Most rows publish
  * `http://`; the host serves HTTPS, so URLs are upgraded and then pinned here
  * before registration. */
