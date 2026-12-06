@@ -10,7 +10,7 @@
  * user's again: a drag, pan or zoom moves the map, and the thing stays
  * selected with its card and track. Following is only ever asked for
  * explicitly: the card's Follow, a spoken "track", or a second click on the
- * selected aircraft, satellite or ship (`followOnSecondClick`).
+ * selected thing (`followOnSecondClick`).
  *
  * One thing is selected at a time across these layers. A layer that selects
  * says so (`claimSelection`); every other layer hears it
@@ -30,6 +30,7 @@ import {
 } from '../geo/index.js';
 import { findCamera, findQuery } from '../render/rendererOf.js';
 import { worldClock } from '../time/worldClock.js';
+import { cockpitHoldsCamera } from './inputOwnership.js';
 import { stopFollowing } from './followed.js';
 import {
   keptViewFrom,
@@ -252,13 +253,6 @@ export function clockRateFor(clockId, clock = worldClock) {
   if (!state.following?.includes?.(clockId)) return 1;
   if (!state.playing || state.buffering) return 0;
   return Number.isFinite(state.rate) && state.rate > 0 ? state.rate : 1;
-}
-
-/** Whether the Cockpit holds the camera (it keeps it through a click). */
-function cockpitHoldsCamera() {
-  return Boolean(
-    globalThis.document?.body?.classList?.contains?.('cockpit-mode'),
-  );
 }
 
 /**

@@ -30,6 +30,7 @@ import {
 } from '../inspectorOverhead.js';
 import { STREET_LEVEL_LAYER } from '../streetLevelEvents.js';
 import { DEFAULT_CONTEXT_RADIUS_KM } from '../contextRadius.js';
+import { showImageryHere } from '../imageryHere.js';
 import { shownLayerName, layerSourceText } from '../layerNames.js';
 import {
   alertsNear,
@@ -2654,6 +2655,11 @@ export const useEntityCardStore = defineStore('gev-entity-card', () => {
   /** `owned`: whether an open Context view keeps the ring on the item. */
   const setRadiusRing = (centre, radiusKm, options) =>
     shell.value?.setRadiusRing?.(centre, radiusKm, options);
+  /** Whether an imaging sensor has a drawable ground swath at this altitude. */
+  const hasDrawableSwath = (sensor, altitudeM) =>
+    shell.value?.hasDrawableSwath
+      ? shell.value.hasDrawableSwath(sensor, altitudeM)
+      : true;
   /** Hide the range ring while a body mode covers the Context rail. */
   const coverRadiusRing = (covered) => shell.value?.coverRadiusRing?.(covered);
   const follow = () => {
@@ -2697,6 +2703,8 @@ export const useEntityCardStore = defineStore('gev-entity-card', () => {
       ? shell.value.spotWeather(lat, lon, options)
       : readBrief(lat, lon, options);
   const canFollow = () => Boolean(shell.value?.canFollow?.(card.value));
+  /** Recent Imagery over the card's site (src/ui/imageryHere.js). */
+  const imageryHere = () => showImageryHere(card.value, dataManager());
   /** The renderer's card previews (`CardPreviews`), or null without them. */
   const previews = () => shell.value?.previews?.() ?? null;
   /** Loaded items whose name or id matches typed text, for the omnibar. */
@@ -2757,6 +2765,7 @@ export const useEntityCardStore = defineStore('gev-entity-card', () => {
     refresh,
     flyTo,
     setRadiusRing,
+    hasDrawableSwath,
     shownKey,
     selectionCover: () => shell.value?.selectionCover?.() ?? null,
     coverRadiusRing,
@@ -2766,6 +2775,7 @@ export const useEntityCardStore = defineStore('gev-entity-card', () => {
     cueControls,
     takeControlsCue,
     ask,
+    imageryHere,
     readBrief,
     readWeather,
     previews,

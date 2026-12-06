@@ -16,6 +16,17 @@ import { isAircraftLayer } from './aircraftLayerIds.js';
 import { aircraftCountryCode, countryCodeForName } from './aircraftCountry.js';
 import { vesselCategory, vesselKind } from './vesselTypes.js';
 
+// Kept in sync with src/layers/satellites/classes.js (verified by spotlight.test.mjs)
+// so data-only packages importing spotlight do not pull in i18n locale bundles.
+const SATELLITE_CLASS_IDS = Object.freeze([
+  'stations',
+  'imaging',
+  'telecom',
+  'starlink',
+  'probes',
+  'debris',
+]);
+
 const EMPTY_PREFIXES = Object.freeze([]);
 
 /**
@@ -650,6 +661,19 @@ function classTargetsFor(name) {
   return Object.hasOwn(AIRCRAFT_CLASS_LABELS, name) ? [name] : null;
 }
 
+/**
+ * The aircraft class or Flights category a spotlight's `aircraftClass` names,
+ * lower-cased (`'helicopters'`, `'heavy'`, `'bizjet'`), or null when the
+ * predicate would only compare it as free text.
+ * @param {unknown} name
+ * @returns {string|null}
+ */
+export function canonicalSpotlightAircraftClass(name) {
+  if (typeof name !== 'string') return null;
+  const lower = name.trim().toLowerCase();
+  return classTargetsFor(lower) ? lower : null;
+}
+
 function matchesClass(layerId, record, targetClasses) {
   const klass =
     readRecordField(record, 'aircraftClass') ||
@@ -1064,6 +1088,32 @@ const VESSEL_CATEGORY_ALIASES = Object.freeze({
   patrol: 'military',
   'coast guard': 'military',
 });
+
+/**
+ * The vessel category a spotlight's `vesselCategory` names (`'tanker'` and
+ * `'tankers'` are both `'tankers'`), or null when it names none.
+ * @param {unknown} name
+ * @returns {string|null}
+ */
+export function canonicalSpotlightVesselCategory(name) {
+  if (typeof name !== 'string') return null;
+  const lower = name.trim().toLowerCase();
+  return Object.hasOwn(VESSEL_CATEGORY_ALIASES, lower)
+    ? VESSEL_CATEGORY_ALIASES[lower]
+    : null;
+}
+
+/**
+ * The satellite class a spotlight's `satelliteClass` names (one of
+ * SATELLITE_CLASS_IDS, such as `'starlink'`), or null.
+ * @param {unknown} name
+ * @returns {string|null}
+ */
+export function canonicalSpotlightSatelliteClass(name) {
+  if (typeof name !== 'string') return null;
+  const lower = name.trim().toLowerCase();
+  return SATELLITE_CLASS_IDS.includes(lower) ? lower : null;
+}
 
 const _vesselCatScratch = {
   type: undefined,
@@ -1507,6 +1557,14 @@ export function buildSpotlightPredicate(spec = {}) {
     });
   }
 
+  // 2b') Satellite class (the satellites layer's legend classes)
+  if (typeof spec.satelliteClass === 'string' && spec.satelliteClass.trim()) {
+    const lowerClass = spec.satelliteClass.trim().toLowerCase();
+    checks.push((_layerId, record) =>
+      equalsTrimmedIgnoreCase(record.satelliteClass, lowerClass),
+    );
+  }
+
   // 2c) Country / maritime flag match (ISO / demonym + 9-digit MMSI MID + ICAO24)
   if (typeof spec.flag === 'string' && spec.flag.trim()) {
     const rawFlag = spec.flag.trim();
@@ -1730,8 +1788,21 @@ let _liveMatchCount = null;
 const _matchIdsByLayer = new Map();
 /** @type {Map<string, number>} */
 const _liveCountByLayer = new Map();
-/** @type {Map<string, Set<string>>} */
-const _reconcileScratchByLayer = new Map();
+/**
+ * Per-canonical-layer reusable double-buffered reconcile state:
+ * `scratch*` sets are filled during `beginSpotlightReconcile`..`endSpotlightReconcile`
+ * and swapped in O(1) into `committed*` on `endSpotlightReconcile` so readers
+ * (e.g. `detection.js`) always see a complete evaluation from the layer's full records.
+ * @type {Map<string, {
+ *   scratchCountIds: Set<string>,
+ *   scratchVisited: Set<string>,
+ *   scratchMatched: Set<string>,
+ *   committedVisited: Set<string>,
+ *   committedMatched: Set<string>,
+ *   committedRevision: number,
+ * }>}
+ */
+const _reconcileStateByLayer = new Map();
 /** @type {Set<(state: object) => void>} */
 const _listeners = new Set();
 /** @type {Set<(countState: object) => void>} */
@@ -1787,10 +1858,35 @@ function clearAllLayerSets() {
   for (const set of _matchIdsByLayer.values()) set.clear();
 }
 
+function getOrCreateReconcileSlot(canonical) {
+  let slot = _reconcileStateByLayer.get(canonical);
+  if (!slot) {
+    slot = {
+      scratchCountIds: new Set(),
+      scratchVisited: new Set(),
+      scratchMatched: new Set(),
+      committedVisited: new Set(),
+      committedMatched: new Set(),
+      committedRevision: -1,
+    };
+    _reconcileStateByLayer.set(canonical, slot);
+  }
+  return slot;
+}
+
+function clearReconcileSlot(slot) {
+  slot.scratchCountIds.clear();
+  slot.scratchVisited.clear();
+  slot.scratchMatched.clear();
+  slot.committedVisited.clear();
+  slot.committedMatched.clear();
+  slot.committedRevision = -1;
+}
+
 function resetLiveReconcileCounts() {
   _liveMatchCount = null;
   _liveCountByLayer.clear();
-  for (const set of _reconcileScratchByLayer.values()) set.clear();
+  for (const slot of _reconcileStateByLayer.values()) clearReconcileSlot(slot);
 }
 
 function populateMatchIds(matchIdsByLayer) {
@@ -2121,6 +2217,87 @@ export function isSpotlightHidden(layerId, entityId, record) {
   return _mode === 'isolate' ? !matched : matched;
 }
 
+function matchesReconciledOrLive(layerId, entityId, record) {
+  if (_targetLayerSet !== null && !_targetLayerSet.has(layerId)) return false;
+  if (entityId !== null && entityId !== undefined) {
+    const canonical = canonicalCountLayerId(layerId);
+    // Satellites reconcile catalog records without propagated lat/lon while
+    // detection receives live propagated coordinates, so spatial satellite
+    // spotlights must stay live-evaluated rather than trusting catalog misses.
+    if (!(canonical === 'satellites' && _spec?.region)) {
+      const slot = _reconcileStateByLayer.get(canonical);
+      if (slot && slot.committedRevision === _revision) {
+        const key = typeof entityId === 'string' ? entityId : String(entityId);
+        if (slot.committedVisited.has(key)) {
+          return slot.committedMatched.has(key);
+        }
+      }
+    }
+  }
+  return matchesRawSpotlight(layerId, entityId, record);
+}
+
+/**
+ * True when `layerId` has a committed reconcile buffer for the active
+ * spotlight revision (becomes `false` after `clearSpotlightLayerCount` or a
+ * spotlight revision bump, preventing stale layer-local memo skips on re-enable).
+ *
+ * @param {string} layerId
+ * @returns {boolean}
+ */
+export function hasReconciledSpotlight(layerId) {
+  if (!_active || !layerId) return false;
+  const slot = _reconcileStateByLayer.get(canonicalCountLayerId(layerId));
+  return Boolean(slot && slot.committedRevision === _revision);
+}
+
+/**
+ * Single-evaluation membership test for downstream consumers (such as
+ * `detection.js`) that receive slimmed detectable objects. Reads the layer's
+ * committed `spotlightVisit()` evaluation when available for the current
+ * revision and visited entity ID, falling back seamlessly to the live
+ * predicate for unvisited or not-yet-reconciled contacts.
+ *
+ * @param {string} layerId
+ * @param {string|number|null|undefined} entityId
+ * @param {object} [record]
+ * @returns {boolean}
+ */
+export function isSpotlightReconciledMatch(layerId, entityId, record) {
+  if (!_active || _mode === 'exclude') return false;
+  return matchesReconciledOrLive(layerId, entityId, record);
+}
+
+/**
+ * Single-evaluation highlight test (`'spotlight'` mode only) preferring the
+ * layer's committed `spotlightVisit()` result for the current revision.
+ *
+ * @param {string} layerId
+ * @param {string|number|null|undefined} entityId
+ * @param {object} [record]
+ * @returns {boolean}
+ */
+export function isSpotlightReconciledHighlighted(layerId, entityId, record) {
+  if (!_active || _mode !== 'spotlight') return false;
+  return matchesReconciledOrLive(layerId, entityId, record);
+}
+
+/**
+ * Single-evaluation hide test (`'isolate'` / `'exclude'`) preferring the
+ * layer's committed `spotlightVisit()` result for the current revision.
+ *
+ * @param {string} layerId
+ * @param {string|number|null|undefined} entityId
+ * @param {object} [record]
+ * @returns {boolean}
+ */
+export function isSpotlightReconciledHidden(layerId, entityId, record) {
+  if (!_active || _mode === 'spotlight') return false;
+  if (_targetLayerSet === null || !_targetLayerSet.has(layerId)) return false;
+  const matched = matchesReconciledOrLive(layerId, entityId, record);
+  return _mode === 'isolate' ? !matched : matched;
+}
+
 /**
  * Begin a layer's slow-pass live match count reconciliation.
  * Does NOT bump `_revision` or trigger `subscribeSpotlight` listeners.
@@ -2135,52 +2312,77 @@ function canonicalCountLayerId(layerId) {
 
 export function beginSpotlightReconcile(layerId) {
   if (!_active || !layerId || !layerMatchesSpotlightTarget(layerId)) return;
-  const canonical = canonicalCountLayerId(layerId);
-  let scratch = _reconcileScratchByLayer.get(canonical);
-  if (!scratch) {
-    scratch = new Set();
-    _reconcileScratchByLayer.set(canonical, scratch);
-  }
-  scratch.clear();
+  const slot = getOrCreateReconcileSlot(canonicalCountLayerId(layerId));
+  slot.scratchCountIds.clear();
+  slot.scratchVisited.clear();
+  slot.scratchMatched.clear();
 }
 
 /**
  * Visit one rendered record during a layer's reconcile pass.
- * Counts raw predicate matches (in `exclude` mode, how many contacts are hidden;
- * in `spotlight`/`isolate` mode, how many contacts match).
+ * Always evaluates the live predicate on `record` (never reads the prior
+ * committed reconcile cache) so moving or updated contacts stay fresh.
+ * Records primary `entityId` (plus optional `aliasId`, e.g. detection key or
+ * MMSI, without double-counting) for single-evaluation parity with `detection.js`.
  *
  * @param {string} layerId
  * @param {string|number|null|undefined} entityId
  * @param {object} [record]
+ * @param {string|number|null|undefined} [aliasId]
  * @returns {boolean} Whether the record matched the raw spotlight predicate.
  */
-export function spotlightVisit(layerId, entityId, record) {
+export function spotlightVisit(layerId, entityId, record, aliasId = null) {
   if (!_active || !layerId || !layerMatchesSpotlightTarget(layerId)) {
     return false;
   }
-  const matched = matchesRawSpotlight(layerId, entityId, record);
-  if (matched && entityId !== null && entityId !== undefined) {
-    const scratch = _reconcileScratchByLayer.get(
-      canonicalCountLayerId(layerId),
-    );
-    if (scratch) {
-      scratch.add(typeof entityId === 'string' ? entityId : String(entityId));
+  let matched = matchesRawSpotlight(layerId, entityId, record);
+  // In ID-only spotlights (no predicate), matchIdsByLayer may hold only the
+  // alias identifier (e.g. a FIRMS detection key or vessel MMSI).
+  if (!matched && !_predicate && aliasId !== null && aliasId !== undefined) {
+    matched = matchesRawSpotlight(layerId, aliasId, null);
+  }
+  const slot = _reconcileStateByLayer.get(canonicalCountLayerId(layerId));
+  if (slot) {
+    if (entityId !== null && entityId !== undefined) {
+      const key = typeof entityId === 'string' ? entityId : String(entityId);
+      if (key) {
+        slot.scratchVisited.add(key);
+        if (matched) {
+          slot.scratchCountIds.add(key);
+          slot.scratchMatched.add(key);
+        }
+      }
+    }
+    if (aliasId !== null && aliasId !== undefined) {
+      const aliasKey = typeof aliasId === 'string' ? aliasId : String(aliasId);
+      if (aliasKey) {
+        slot.scratchVisited.add(aliasKey);
+        if (matched) slot.scratchMatched.add(aliasKey);
+      }
     }
   }
   return matched;
 }
 
 /**
- * Commit a layer's reconciled match count and notify `subscribeSpotlightCount`
- * listeners if the total changed (without bumping `_revision`).
+ * Commit a layer's reconciled match count and visited/matched ID buffers, and
+ * notify `subscribeSpotlightCount` listeners if the total changed (without
+ * bumping `_revision`).
  * @param {string} layerId
  */
 export function endSpotlightReconcile(layerId) {
   if (!_active || !layerId || !layerMatchesSpotlightTarget(layerId)) return;
   const canonical = canonicalCountLayerId(layerId);
-  const scratch = _reconcileScratchByLayer.get(canonical);
-  if (!scratch) return;
-  _liveCountByLayer.set(canonical, scratch.size);
+  const slot = _reconcileStateByLayer.get(canonical);
+  if (!slot) return;
+  const prevVisited = slot.committedVisited;
+  const prevMatched = slot.committedMatched;
+  slot.committedVisited = slot.scratchVisited;
+  slot.committedMatched = slot.scratchMatched;
+  slot.scratchVisited = prevVisited;
+  slot.scratchMatched = prevMatched;
+  slot.committedRevision = _revision;
+  _liveCountByLayer.set(canonical, slot.scratchCountIds.size);
   let total = 0;
   for (const count of _liveCountByLayer.values()) total += count;
   if (_liveMatchCount !== total) {
@@ -2191,15 +2393,15 @@ export function endSpotlightReconcile(layerId) {
 }
 
 /**
- * Remove a disabled or destroyed layer's reconciled spotlight match count so
- * turning off a layer never leaves a stale match count in the status HUD.
+ * Remove a disabled or destroyed layer's reconciled spotlight match count and
+ * committed ID buffers so turning off a layer never leaves stale state.
  * @param {string} layerId
  */
 export function clearSpotlightLayerCount(layerId) {
   if (!layerId) return;
   const canonical = canonicalCountLayerId(layerId);
-  const scratch = _reconcileScratchByLayer.get(canonical);
-  if (scratch) scratch.clear();
+  const slot = _reconcileStateByLayer.get(canonical);
+  if (slot) clearReconcileSlot(slot);
   const had = _liveCountByLayer.delete(canonical);
   if (!had) return;
   let total = 0;

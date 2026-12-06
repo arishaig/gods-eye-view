@@ -478,8 +478,7 @@ export class StyleManager extends ShellFacade {
     // Intel HUD
     const hudStore = useHudStore(applicationPinia());
     this.hud = new IntelHUD(viewer, {
-      placeSearch,
-      summaryService: requestServices?.summary,
+      mapStackController: this.mapStackController,
       publish: (view) => hudStore.publish(view),
     });
     // The view says whether it is on screen; off screen the HUD does no
@@ -717,6 +716,7 @@ export class StyleManager extends ShellFacade {
           this._setDetectionAllocation(...args),
         _setDetectionFade: (...args) => this._setDetectionFade(...args),
         _setScope: (...args) => this._visualSettings._setScope(...args),
+        _resetStyleParams: () => this._visualSettings._resetStyleParams(),
         _applyGlobalPostDefaults: (...args) =>
           this._applyGlobalPostDefaults(...args),
         _adoptDetectionAsRestore: () =>

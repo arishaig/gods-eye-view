@@ -1393,6 +1393,34 @@ test("a card says where its photo lookup stands: the selected aircraft's, the ve
   assert.equal(card('flights', 'aa0002').photoStatus, null);
 });
 
+test('a train naming no category or mode picks its model as plain rail', () => {
+  const trains = manager({
+    rail: {
+      name: 'Rail',
+      records: [
+        { id: 'rail:feed:T1', lat: 59.9, lon: 10.7, category: null },
+        {
+          id: 'rail:feed:M1',
+          lat: 59.91,
+          lon: 10.71,
+          category: 'regional',
+          mode: 'rail',
+        },
+      ],
+    },
+  });
+  assert.deepEqual(
+    describeEntity(trains, { layerId: 'rail', id: 'rail:feed:T1' })
+      .modelSubject,
+    { fleet: 'transit', railCategory: null, railMode: 'rail' },
+  );
+  assert.deepEqual(
+    describeEntity(trains, { layerId: 'rail', id: 'rail:feed:M1' })
+      .modelSubject,
+    { fleet: 'transit', railCategory: 'regional', railMode: 'rail' },
+  );
+});
+
 test('Nearby reads one enabled layer, nearest first, with a count of what is in range', () => {
   const here = { lat: 30, lon: -97 };
   const layers = manager({
@@ -2329,4 +2357,101 @@ test('nearest-first breakdown covers every counted vessel', () => {
 
   assert.equal(g.count, 150);
   assert.equal(total, 150);
+});
+
+test('a card carries the box round its outline and when it was mapped', () => {
+  const square = (west, south, side) => [
+    [west, south],
+    [west + side, south],
+    [west + side, south + side],
+    [west, south + side],
+    [west, south],
+  ];
+  // A drawn area: a data centre's two buildings, one across the dateline.
+  const site = {
+    id: 'dc',
+    name: 'DC',
+    lat: 0,
+    lon: 179.95,
+    [CONTEXT_AREA]: [[square(179.9, 0, 0.05)], [square(-179.98, 0.02, 0.01)]],
+  };
+  // A mapped installation: its footprint from the layer's own record.
+  const { methods: installations } = createInstallationControls({
+    state: {
+      enabled: true,
+      records: [],
+      recordById: new Map([
+        [
+          'osm:way/7',
+          {
+            id: 'osm:way/7',
+            kind: 'installation',
+            footprint: square(20, 10, 0.02),
+          },
+        ],
+      ]),
+    },
+    services: {},
+    parts: {},
+    source: {},
+  });
+  const layers = new Map(
+    Object.entries({
+      'local-datacenters': { records: [site, { id: 'bare', lat: 1, lon: 1 }] },
+      'military-installations': {
+        records: [{ id: 'osm:way/7', name: 'Fort', lat: 10.01, lon: 20.01 }],
+        contextOutline: installations.contextOutline,
+      },
+      'fire-perimeters': {
+        records: [{ id: 'F', name: 'F Fire', lat: 35, lon: -108 }],
+        contextOutline: (record) =>
+          record.id === 'F'
+            ? { area: [[square(-108, 35, 0.1)]], at: 1234 }
+            : null,
+      },
+    }).map(([id, { records, ...module }]) => [
+      id,
+      {
+        id,
+        enabled: true,
+        module: { getAnalystRecords: () => records, ...module },
+      },
+    ]),
+  );
+  const dm = {
+    layers,
+    isEnabled: () => true,
+    getAll: () => [...layers.values()],
+  };
+  const outline = (layerId, id) => describeEntity(dm, { layerId, id }).outline;
+  const close = (actual, expected) =>
+    Object.entries(expected).every(([key, value]) =>
+      value === null
+        ? actual[key] === null
+        : Math.abs(actual[key] - value) < 1e-9,
+    );
+  const dc = outline('local-datacenters', 'dc');
+  assert.ok(
+    close(dc, { west: 179.9, south: 0, east: -179.97, north: 0.05, at: null }),
+    JSON.stringify(dc),
+  );
+  assert.equal(outline('local-datacenters', 'bare'), null);
+  assert.ok(
+    close(outline('military-installations', 'osm:way/7'), {
+      west: 20,
+      south: 10,
+      east: 20.02,
+      north: 10.02,
+      at: null,
+    }),
+  );
+  assert.ok(
+    close(outline('fire-perimeters', 'F'), {
+      west: -108,
+      south: 35,
+      east: -107.9,
+      north: 35.1,
+      at: 1234,
+    }),
+  );
 });
